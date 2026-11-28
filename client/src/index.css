@@ -607,6 +607,13 @@ summary:focus-visible {
   color: #c18063;
 }
 
+.history-warning {
+  margin: -5px 0 15px;
+  color: #a64e3c;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 .notes-layout {
   display: grid;
   grid-template-columns: minmax(0, 1.12fr) minmax(300px, 0.88fr);

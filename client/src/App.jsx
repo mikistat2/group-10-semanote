@@ -62,6 +62,7 @@ const cybersecurityDemo = {
 
 const initialNotes = [];
 const MIN_PROCESSING_MS = 900;
+const HISTORY_STORAGE_KEY = "sema-note-history";
 const WAVEFORM_IDLE = [0.18, 0.3, 0.42, 0.26, 0.58, 0.36, 0.22, 0.46, 0.68, 0.35, 0.24, 0.52, 0.31, 0.74, 0.43, 0.25, 0.48, 0.62, 0.32, 0.2, 0.44, 0.71, 0.38, 0.24, 0.54, 0.33, 0.63, 0.4, 0.22, 0.47, 0.68, 0.34, 0.2, 0.51, 0.37, 0.61, 0.28, 0.46, 0.7, 0.32, 0.22, 0.5, 0.36, 0.64, 0.28, 0.44, 0.6, 0.25];
 
 const ensureProcessingTime = (startedAt) =>
@@ -244,6 +245,8 @@ export default function App() {
   const [phase, setPhase] = useState("idle");
   const [notes, setNotes] = useState(initialNotes);
   const [selectedId, setSelectedId] = useState(null);
+  const [historyReady, setHistoryReady] = useState(false);
+  const [historyError, setHistoryError] = useState("");
   const [error, setError] = useState("");
   const [stream, setStream] = useState(null);
   const recorderRef = useRef(null);
@@ -252,6 +255,38 @@ export default function App() {
   const selectedNote = notes.find((note) => note.id === selectedId) || notes[0];
 
   useEffect(() => () => clearInterval(tickRef.current), []);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(HISTORY_STORAGE_KEY);
+      if (saved) {
+        const savedNotes = JSON.parse(saved);
+        if (
+          !Array.isArray(savedNotes) ||
+          savedNotes.some((note) => !note || typeof note.id !== "string" || typeof note.title !== "string")
+        ) {
+          throw new Error("Saved history has an invalid format.");
+        }
+        setNotes(savedNotes);
+        setSelectedId(savedNotes[0]?.id || null);
+      }
+    } catch (err) {
+      console.error("Could not load note history:", err.message);
+      setHistoryError("Saved notes could not be loaded from this browser.");
+    } finally {
+      setHistoryReady(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!historyReady) return;
+    try {
+      window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(notes));
+    } catch (err) {
+      console.error("Could not save note history:", err.message);
+      setHistoryError("History could not be saved in this browser. Keep this page open to access your notes.");
+    }
+  }, [historyReady, notes]);
 
   async function startRecording() {
     setError("");
@@ -305,7 +340,7 @@ export default function App() {
         ...result,
         id: result.id || `note-${Date.now()}`,
         title: result.title || title.trim() || "Untitled lecture",
-        date: "Just now",
+        date: new Date().toLocaleString(),
         artwork: "general",
       };
       setNotes((current) => [note, ...current]);
@@ -318,7 +353,7 @@ export default function App() {
         ...cybersecurityDemo,
         id: `demo-${Date.now()}`,
         title: title.trim() || cybersecurityDemo.title,
-        date: "Just now",
+        date: new Date().toLocaleString(),
       };
       setNotes((current) => [note, ...current]);
       setSelectedId(note.id);
@@ -336,7 +371,7 @@ export default function App() {
           <span className="brand-name">sema<span>.</span></span>
         </a>
         <nav className="main-nav" aria-label="Main navigation">
-          <a className="nav-link active" href="#notes">My notes</a>
+          <a className="nav-link active" href="#history">History</a>
           <a className="nav-link" href="#recorder">Recorder</a>
         </nav>
         <div className="topbar-status"><span className="status-dot" /> Your ideas, in one place</div>
@@ -399,14 +434,15 @@ export default function App() {
           {phase === "done" && error && <p className="inline-message demo-message" role="status">{error}</p>}
         </section>
 
-        <section className="notes-section" id="notes">
+        <section className="notes-section" id="history">
           <div className="section-heading">
             <div>
-              <p className="eyebrow"><span className="eyebrow-line" /> YOUR LIBRARY</p>
-              <h2>Your notes<span className="note-count">{notes.length}</span></h2>
+              <p className="eyebrow"><span className="eyebrow-line" /> YOUR RECORDINGS</p>
+              <h2>History<span className="note-count">{notes.length}</span></h2>
             </div>
-            <div className="library-caption"><Icon name="spark" size={17} /> A little clarity, saved.</div>
+            <div className="library-caption"><Icon name="spark" size={17} /> Saved on this device</div>
           </div>
+          {historyError && <p className="history-warning" role="status">{historyError}</p>}
 
           <div className="notes-layout">
             {phase === "uploading" ? (
