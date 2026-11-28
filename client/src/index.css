@@ -900,9 +900,7 @@ summary:focus-visible {
 
 .result-text,
 .transcript-text {
-  max-height: 310px;
   margin: 0;
-  overflow: auto;
   color: #57554f;
   font-size: 10px;
   line-height: 1.95;
@@ -926,7 +924,6 @@ summary:focus-visible {
 }
 
 .transcript-text {
-  max-height: 240px;
   margin-top: 11px;
 }
 
