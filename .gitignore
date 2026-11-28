@@ -1,0 +1,21 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# deps / build
+node_modules/
+dist/
+.venv/
+__pycache__/
+
+# uploaded audio (if you ever persist segments to disk)
+server/uploads/
+*.webm
+*.ogg
+*.m4a
+*.mp3
+*.wav
+*.flac
+
+.DS_Store
