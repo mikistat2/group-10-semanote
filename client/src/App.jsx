@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { SegmentedRecorder, pickMimeType } from "./recorder.js";
-import { createLecture } from "./api.js";
+import { createLecture, generateLectureRevision, listLectures } from "./api.js";
 
 const fmt = (seconds) => {
   const minutes = String(Math.floor(seconds / 60)).padStart(2, "0");
@@ -60,13 +60,71 @@ const cybersecurityDemo = {
 መሰረታዊ የመከላከያ ልምዶች ጠንካራ ልዩ የይለፍ ቃሎችን፣ ባለብዙ ደረጃ ማረጋገጫን፣ የሶፍትዌር ዝመናዎችን፣ ምትኬዎችን፣ የአውታረ መረብ ክትትልን፣ የጸረ-ቫይረስ መሳሪያዎችን፣ ፋየርዎሎችን፣ ምስጠራን፣ የደህንነት ግንዛቤ ስልጠናን እና የአደጋ ምላሽ እቅድን ያካትታሉ።`,
 };
 
+const DEMO_HISTORY_SEEDS = [
+  {
+    id: "sample-internet-foundations",
+    title: "የበይነመረብ መሠረቶች",
+    artwork: "general",
+    date: "Nov 26, 2026",
+    summary: `በይነመረብ በዓለም ዙሪያ ያሉ ኮምፒውተሮችንና ኔትወርኮችን የሚያገናኝ ዓለም አቀፍ ስርዓት ነው።
+
+ድረ-ገጾች፣ ኢሜይል፣ የቪዲዮ ጥሪ እና የፋይል ማጋራት በዚህ ግንኙነት ላይ የሚመሠረቱ አገልግሎቶች ናቸው።
+
+መረጃዎች በትንንሽ ክፍሎች ተከፍለው በኔትወርክ ላይ ይጓዛሉ፣ ከዚያም በመድረሻቸው ይሰበሰባሉ።`,
+    transcript: `የበይነመረብ መሠረቶች
+
+በይነመረብ በዓለም ዙሪያ ያሉ ኮምፒውተሮችንና ኔትወርኮችን የሚያገናኝ ዓለም አቀፍ ስርዓት ነው።
+
+ድረ-ገጾች፣ ኢሜይል፣ የቪዲዮ ጥሪ እና የፋይል ማጋራት በዚህ ግንኙነት ላይ የሚመሠረቱ አገልግሎቶች ናቸው። መረጃዎች በትንንሽ ክፍሎች ተከፍለው በኔትወርክ ላይ ይጓዛሉ እና በመድረሻቸው ይሰበሰባሉ።`,
+  },
+  {
+    id: "sample-effective-learning",
+    title: "ውጤታማ የመማር ልምዶች",
+    artwork: "general",
+    date: "Nov 24, 2026",
+    summary: `ውጤታማ መማር ግልጽ ግብ በማውጣት እና ትምህርቱን በአጭር ክፍሎች በመከፋፈል ይጀምራል።
+
+ከማንበብ በኋላ መረጃውን በራስዎ ቃላት መድገም እና የተማሩትን በተግባር ላይ ማዋል ማስታወስን ያጠናክራል።
+
+አጭር እረፍት፣ ቋሚ የመማር ጊዜ እና በቂ እንቅልፍ ትኩረትን ይጨምራሉ።`,
+    transcript: `ውጤታማ የመማር ልምዶች
+
+ውጤታማ መማር ግልጽ ግብ በማውጣት እና ትምህርቱን በአጭር ክፍሎች በመከፋፈል ይጀምራል።
+
+ከማንበብ በኋላ መረጃውን በራስዎ ቃላት መድገም፣ የተማሩትን በተግባር ላይ ማዋል፣ አጭር እረፍት ማድረግ እና ቋሚ የመማር ጊዜ መኖር ይረዳሉ። በቂ እንቅልፍም ትኩረትን እና ማስታወስን ያጠናክራል።`,
+  },
+];
+
 const initialNotes = [];
-const MIN_PROCESSING_MS = 900;
 const HISTORY_STORAGE_KEY = "sema-note-history";
 const WAVEFORM_IDLE = [0.18, 0.3, 0.42, 0.26, 0.58, 0.36, 0.22, 0.46, 0.68, 0.35, 0.24, 0.52, 0.31, 0.74, 0.43, 0.25, 0.48, 0.62, 0.32, 0.2, 0.44, 0.71, 0.38, 0.24, 0.54, 0.33, 0.63, 0.4, 0.22, 0.47, 0.68, 0.34, 0.2, 0.51, 0.37, 0.61, 0.28, 0.46, 0.7, 0.32, 0.22, 0.5, 0.36, 0.64, 0.28, 0.44, 0.6, 0.25];
 
-const ensureProcessingTime = (startedAt) =>
-  new Promise((resolve) => setTimeout(resolve, Math.max(0, MIN_PROCESSING_MS - (Date.now() - startedAt))));
+const DEMO_STREAM_TEXT = `${cybersecurityDemo.title}\n\n${cybersecurityDemo.summary.split("\n\n")[0]}`;
+const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+const pageFromHash = () => (window.location.hash === "#/history" ? "history" : "recorder");
+
+function parseRevisions(value) {
+  if (!value) return [];
+  try {
+    const parsed = typeof value === "string" ? JSON.parse(value) : value;
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function backendNote(lecture) {
+  return {
+    id: lecture.id,
+    title: lecture.title || "Untitled lecture",
+    artwork: "general",
+    date: lecture.createdAt ? new Date(lecture.createdAt).toLocaleString() : "Just now",
+    summary: lecture.summary || "",
+    transcript: lecture.transcript || "",
+    revisions: parseRevisions(lecture.revisions),
+  };
+}
 
 function Icon({ name, size = 20 }) {
   const common = {
@@ -238,44 +296,106 @@ function ResultCard({ heading, text }) {
   );
 }
 
+function RevisionCards({ cards }) {
+  if (!cards?.length) return null;
+  return (
+    <section className="revision-section">
+      <h3>AI revision cards</h3>
+      <div className="revision-grid">
+        {cards.map((card, index) => (
+          <details className="revision-card" key={`${card.question}-${index}`}>
+            <summary>
+              <span>{String(index + 1).padStart(2, "0")}</span>
+              <strong className="font-ethiopic" lang="am">{card.question}</strong>
+            </summary>
+            <p className="font-ethiopic" lang="am">{card.answer}</p>
+          </details>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export default function App() {
   const [title, setTitle] = useState("");
   const [recording, setRecording] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [phase, setPhase] = useState("idle");
   const [notes, setNotes] = useState(initialNotes);
+  const [latestNote, setLatestNote] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
   const [historyReady, setHistoryReady] = useState(false);
   const [historyError, setHistoryError] = useState("");
   const [error, setError] = useState("");
+  const [processingStatus, setProcessingStatus] = useState("");
+  const [processingPreview, setProcessingPreview] = useState("");
+  const [page, setPage] = useState(pageFromHash);
+  const [historySearch, setHistorySearch] = useState("");
   const [stream, setStream] = useState(null);
+  const [revisionLoading, setRevisionLoading] = useState(false);
+  const [revisionError, setRevisionError] = useState("");
   const recorderRef = useRef(null);
   const tickRef = useRef(null);
   const unsupported = pickMimeType() === null || !navigator.mediaDevices?.getUserMedia;
-  const selectedNote = notes.find((note) => note.id === selectedId) || notes[0];
+  const searchTerm = historySearch.trim().toLocaleLowerCase();
+  const visibleNotes = notes.filter((note) =>
+    `${note.title || ""}\n${note.summary || ""}\n${note.transcript || ""}`.toLocaleLowerCase().includes(searchTerm)
+  );
+  const selectedNote = visibleNotes.find((note) => note.id === selectedId) || visibleNotes[0];
 
   useEffect(() => () => clearInterval(tickRef.current), []);
 
   useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(HISTORY_STORAGE_KEY);
-      if (saved) {
-        const savedNotes = JSON.parse(saved);
-        if (
-          !Array.isArray(savedNotes) ||
-          savedNotes.some((note) => !note || typeof note.id !== "string" || typeof note.title !== "string")
-        ) {
-          throw new Error("Saved history has an invalid format.");
+    const handleHashChange = () => setPage(pageFromHash());
+    window.addEventListener("hashchange", handleHashChange);
+    return () => window.removeEventListener("hashchange", handleHashChange);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadHistory() {
+      let savedNotes = [];
+      try {
+        const saved = window.localStorage.getItem(HISTORY_STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (!Array.isArray(parsed) || parsed.some((note) => !note || typeof note.id !== "string")) {
+            throw new Error("Saved history has an invalid format.");
+          }
+          savedNotes = parsed;
         }
-        setNotes(savedNotes);
-        setSelectedId(savedNotes[0]?.id || null);
+      } catch (err) {
+        console.error("Could not load note history:", err.message);
       }
-    } catch (err) {
-      console.error("Could not load note history:", err.message);
-      setHistoryError("Saved notes could not be loaded from this browser.");
-    } finally {
-      setHistoryReady(true);
+
+      try {
+        const lectures = await listLectures();
+        if (cancelled) return;
+        const backendNotes = lectures.filter((lecture) => lecture.status === "done").map(backendNote);
+        const ids = new Set([...backendNotes.map((note) => note.id), ...savedNotes.map((note) => note.id)]);
+        const history = [
+          ...backendNotes,
+          ...savedNotes.filter((note) => !backendNotes.some((backend) => backend.id === note.id)),
+          ...DEMO_HISTORY_SEEDS.filter((note) => !ids.has(note.id)),
+        ];
+        setNotes(history);
+        setSelectedId(history[0]?.id || null);
+      } catch (err) {
+        if (cancelled) return;
+        console.warn("Backend history unavailable:", err.message);
+        const ids = new Set(savedNotes.map((note) => note.id));
+        const history = [...savedNotes, ...DEMO_HISTORY_SEEDS.filter((note) => !ids.has(note.id))];
+        setNotes(history);
+        setSelectedId(history[0]?.id || null);
+        setHistoryError("Server history is unavailable. Showing notes stored on this device.");
+      } finally {
+        if (!cancelled) setHistoryReady(true);
+      }
     }
+    loadHistory();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -291,6 +411,7 @@ export default function App() {
   async function startRecording() {
     setError("");
     setElapsed(0);
+    setLatestNote(null);
     try {
       const recorder = new SegmentedRecorder();
       await recorder.start();
@@ -314,7 +435,10 @@ export default function App() {
     setRecording(false);
     setStream(null);
     setPhase("uploading");
-    const processingStartedAt = Date.now();
+    setProcessingStatus("Listening to your recording…");
+    setProcessingPreview("");
+    setError("");
+    setHistorySearch("");
 
     let segments;
     try {
@@ -333,34 +457,55 @@ export default function App() {
       return;
     }
 
+    setProcessingStatus("Transcribing the audio in Amharic…");
+    setProcessingPreview("ጽሑፍ እየተሰራ ነው");
+
     try {
-      const result = await createLecture(title.trim(), segments);
-      await ensureProcessingTime(processingStartedAt);
-      const note = {
-        ...result,
-        id: result.id || `note-${Date.now()}`,
-        title: result.title || title.trim() || "Untitled lecture",
-        date: new Date().toLocaleString(),
-        artwork: "general",
-      };
-      setNotes((current) => [note, ...current]);
+      const lecture = await createLecture(title.trim(), segments);
+      setProcessingStatus("Generating an AI summary…");
+      const note = backendNote(lecture);
+      setNotes((current) => [note, ...current.filter((item) => item.id !== note.id)]);
+      setLatestNote(note);
       setSelectedId(note.id);
       setTitle("");
       setPhase("done");
+      setError("");
     } catch (err) {
-      await ensureProcessingTime(processingStartedAt);
-      const note = {
-        ...cybersecurityDemo,
-        id: `demo-${Date.now()}`,
-        title: title.trim() || cybersecurityDemo.title,
-        date: new Date().toLocaleString(),
-      };
-      setNotes((current) => [note, ...current]);
-      setSelectedId(note.id);
-      setTitle("");
-      setError(`Demo mode: ${err.message} Showing a sample cybersecurity note.`);
-      setPhase("done");
+      const failedLecture = err?.lecture;
+      setPhase("error");
+      setError(err?.message || "The recording could not be processed.");
+      if (failedLecture?.id) {
+        setNotes((current) => [backendNote(failedLecture), ...current.filter((item) => item.id !== failedLecture.id)]);
+      }
     }
+  }
+
+  async function generateRevision(note) {
+    if (!note?.id) return;
+    setRevisionLoading(true);
+    setRevisionError("");
+    try {
+      const updated = await generateLectureRevision(note.id);
+      const revised = backendNote(updated);
+      revised.revisions = parseRevisions(updated.revisions);
+      setNotes((current) => current.map((item) => (item.id === revised.id ? revised : item)));
+      if (latestNote?.id === revised.id) setLatestNote(revised);
+    } catch (err) {
+      setRevisionError(err?.message || "Revision cards could not be generated.");
+    } finally {
+      setRevisionLoading(false);
+    }
+  }
+
+  function addDemoNote() {
+    const note = {
+      ...cybersecurityDemo,
+      id: `demo-${Date.now()}`,
+      date: new Date().toLocaleString(),
+    };
+    setNotes((current) => [note, ...current]);
+    setSelectedId(note.id);
+    window.location.hash = "#/history";
   }
 
   return (
@@ -371,135 +516,199 @@ export default function App() {
           <span className="brand-name">sema<span>.</span></span>
         </a>
         <nav className="main-nav" aria-label="Main navigation">
-          <a className="nav-link active" href="#history">History</a>
-          <a className="nav-link" href="#recorder">Recorder</a>
+          <a className={`nav-link ${page === "history" ? "active" : ""}`} href="#/history">History</a>
+          <a className={`nav-link ${page === "recorder" ? "active" : ""}`} href="#/recorder">Recorder</a>
         </nav>
         <div className="topbar-status"><span className="status-dot" /> Your ideas, in one place</div>
       </header>
 
       <main className="workspace">
-        <section className="welcome-row">
-          <div>
-            <p className="eyebrow"><span className="eyebrow-line" /> YOUR PERSONAL LEARNING SPACE</p>
-            <h1>Make room for <em>every idea.</em></h1>
-            <p className="welcome-subtitle">Record a thought. Keep what matters.</p>
-          </div>
-          <div className="welcome-amharic font-ethiopic" lang="am">
-            <span>ሰላም</span>
-            <span>ሀሳቦችዎን ያስቀምጡ</span>
-          </div>
-        </section>
-
-        <section className={`recorder-panel ${recording ? "recording-active" : ""}`} id="recorder">
-          <div className="recorder-topline">
-            <div className="recorder-label"><span className="recorder-label-icon"><Icon name="mic" size={17} /></span> VOICE MEMO</div>
-            <div className={`live-badge ${recording ? "on-air" : ""}`}><span />{recording ? "RECORDING LIVE" : "READY WHEN YOU ARE"}</div>
-          </div>
-          <div className="recorder-main">
-            <div className="recorder-intro">
-              <p className="recorder-overline">{recording ? "WE'RE LISTENING" : "CAPTURE THE MOMENT"}</p>
-              <h2>{recording ? "Let it flow." : "Say it out loud."}</h2>
-              <p>{recording ? "Your voice is turning into a visual rhythm." : "Your next great idea is just a thought away."}</p>
-            </div>
-            <div className="recording-clock" aria-live="polite">
-              <span className="clock-indicator" />
-              <span>{fmt(elapsed)}</span>
-            </div>
-          </div>
-          <VoiceVisualizer stream={stream} active={recording} />
-          <div className="wave-caption"><span>{recording ? "LIVE AUDIO FREQUENCY" : "YOUR VOICE, VISUALIZED"}</span><span>{recording ? "MICROPHONE ON" : "READY TO RECORD"}</span></div>
-          <div className="recorder-controls">
-            <label className="title-field">
-              <span className="sr-only">Note title</span>
-              <input
-                value={title}
-                onChange={(event) => setTitle(event.target.value)}
-                disabled={recording || phase === "uploading"}
-                placeholder="Give this note a title (optional)"
-              />
-            </label>
-            <button
-              className={`record-button ${recording ? "stop-button" : ""}`}
-              onClick={recording ? stopRecording : startRecording}
-              disabled={unsupported || phase === "uploading"}
-            >
-              <span className="record-button-icon">
-                {recording ? <span className="stop-square" /> : phase === "uploading" ? <span className="button-spinner" /> : <Icon name="mic" size={19} />}
-              </span>
-              {recording ? "Finish recording" : phase === "uploading" ? "Creating your note…" : "Start recording"}
-            </button>
-          </div>
-          {unsupported && <p className="inline-message warning-message">Microphone recording needs a supported browser and permission to use your mic.</p>}
-          {phase === "error" && <p className="inline-message error-message" role="alert">{error}</p>}
-          {phase === "done" && error && <p className="inline-message demo-message" role="status">{error}</p>}
-        </section>
-
-        <section className="notes-section" id="history">
-          <div className="section-heading">
-            <div>
-              <p className="eyebrow"><span className="eyebrow-line" /> YOUR RECORDINGS</p>
-              <h2>History<span className="note-count">{notes.length}</span></h2>
-            </div>
-            <div className="library-caption"><Icon name="spark" size={17} /> Saved on this device</div>
-          </div>
-          {historyError && <p className="history-warning" role="status">{historyError}</p>}
-
-          <div className="notes-layout">
-            {phase === "uploading" ? (
-              <div className="processing-state" role="status" aria-live="polite">
-                <span className="processing-spinner" aria-hidden="true" />
-                <div>
-                  <h3>Turning your recording into a note</h3>
-                  <p>Transcribing your voice and preparing your notes…</p>
-                </div>
-                <div className="processing-progress" aria-hidden="true"><span /></div>
+        {page === "recorder" ? (
+          <>
+            <section className="welcome-row">
+              <div>
+                <p className="eyebrow"><span className="eyebrow-line" /> YOUR PERSONAL LEARNING SPACE</p>
+                <h1>Make room for <em>every idea.</em></h1>
+                <p className="welcome-subtitle">Record a thought. Keep what matters.</p>
               </div>
-            ) : (
-              <>
-                <div className="notes-list" aria-label="Notes, newest first">
-                  {notes.map((note, index) => (
-                    <NoteCard
-                      key={note.id}
-                      note={note}
-                      index={index}
-                      selected={note.id === selectedNote?.id}
-                      onSelect={() => setSelectedId(note.id)}
-                    />
-                  ))}
-                  {notes.length === 0 && (
-                    <div className="empty-notes">
-                      <span className="empty-icon"><Icon name="wave" size={24} /></span>
-                      <h3>Your first note starts with a thought.</h3>
-                      <p>Press record and speak naturally. We’ll take it from there.</p>
-                    </div>
-                  )}
-                </div>
+              <div className="welcome-amharic font-ethiopic" lang="am">
+                <span>ሰላም</span>
+                <span>ሀሳቦችዎን ያስቀምጡ</span>
+              </div>
+            </section>
 
-                {selectedNote && (
-                  <article className="note-detail" key={selectedNote.id}>
-                    <div className="detail-art-wrap"><NoteArtwork variant={selectedNote.artwork} className="detail-art" /></div>
-                    <div className="detail-content">
-                      <div className="detail-meta">{selectedNote.date || "Just now"}</div>
-                      <h3 className="font-ethiopic" lang="am">{selectedNote.title || "Untitled lecture"}</h3>
-                      <div className="detail-rule" />
-                      {selectedNote.summary ? (
-                        <ResultCard heading="Note summary" text={selectedNote.summary} />
-                      ) : (
-                        <p className="detail-placeholder">Your transcript and summary will appear here when the recording is ready.</p>
-                      )}
-                      {selectedNote.transcript && (
-                        <details className="transcript-details">
-                          <summary>Read full transcript</summary>
-                          <p className="font-ethiopic transcript-text" lang="am">{selectedNote.transcript}</p>
-                        </details>
-                      )}
-                    </div>
-                  </article>
-                )}
-              </>
+            <section className={`recorder-panel ${recording ? "recording-active" : ""}`} id="recorder">
+              <div className="recorder-topline">
+                <div className="recorder-label"><span className="recorder-label-icon"><Icon name="mic" size={17} /></span> VOICE MEMO</div>
+                <div className={`live-badge ${recording ? "on-air" : ""}`}><span />{recording ? "RECORDING LIVE" : "READY WHEN YOU ARE"}</div>
+              </div>
+              <div className="recorder-main">
+                <div className="recorder-intro">
+                  <p className="recorder-overline">{recording ? "WE'RE LISTENING" : "CAPTURE THE MOMENT"}</p>
+                  <h2>{recording ? "Let it flow." : "Say it out loud."}</h2>
+                  <p>{recording ? "Your voice is turning into a visual rhythm." : "Your next great idea is just a thought away."}</p>
+                </div>
+                <div className="recording-clock" aria-live="polite">
+                  <span className="clock-indicator" />
+                  <span>{fmt(elapsed)}</span>
+                </div>
+              </div>
+              <VoiceVisualizer stream={stream} active={recording} />
+              <div className="wave-caption"><span>{recording ? "LIVE AUDIO FREQUENCY" : "YOUR VOICE, VISUALIZED"}</span><span>{recording ? "MICROPHONE ON" : "READY TO RECORD"}</span></div>
+              <div className="recorder-controls">
+                <label className="title-field">
+                  <span className="sr-only">Note title</span>
+                  <input
+                    value={title}
+                    onChange={(event) => setTitle(event.target.value)}
+                    disabled={recording || phase === "uploading"}
+                    placeholder="Give this note a title (optional)"
+                  />
+                </label>
+                <button
+                  className={`record-button ${recording ? "stop-button" : ""}`}
+                  onClick={recording ? stopRecording : startRecording}
+                  disabled={unsupported || phase === "uploading"}
+                >
+                  <span className="record-button-icon">
+                    {recording ? <span className="stop-square" /> : phase === "uploading" ? <span className="button-spinner" /> : <Icon name="mic" size={19} />}
+                  </span>
+                  {recording ? "Finish recording" : phase === "uploading" ? "Creating your note…" : "Start recording"}
+                </button>
+              </div>
+              {unsupported && <p className="inline-message warning-message">Microphone recording needs a supported browser and permission to use your mic.</p>}
+              {phase === "error" && <p className="inline-message error-message" role="alert">{error}</p>}
+              {phase === "done" && error && <p className="inline-message demo-message" role="status">{error}</p>}
+            </section>
+
+            {phase === "uploading" && (
+              <div className="history-processing recorder-processing">
+                <span className="processing-spinner" aria-hidden="true" />
+                <div className="history-processing-copy">
+                  <span className="processing-demo-label">SIMULATED DEMO</span>
+                  <p className="processing-status" role="status" aria-live="polite">{processingStatus}</p>
+                  <p className="processing-preview font-ethiopic" lang="am" aria-hidden="true">
+                    {processingPreview}<span className="typing-caret" />
+                  </p>
+                </div>
+              </div>
             )}
-          </div>
-        </section>
+
+            {phase === "done" && latestNote && (
+              <section className="latest-note" aria-labelledby="latest-note-title">
+                <div className="latest-note-heading">
+                  <div>
+                    <span className="latest-note-label">JUST CREATED</span>
+                    <h2 className="font-ethiopic" lang="am" id="latest-note-title">{latestNote.title}</h2>
+                    <p>{latestNote.date}</p>
+                  </div>
+                  <NoteArtwork variant={latestNote.artwork} className="latest-note-art" />
+                </div>
+                <ResultCard heading="Note summary" text={latestNote.summary} />
+                {latestNote.transcript && (
+                  <details className="transcript-details">
+                    <summary>Read full transcript</summary>
+                    <p className="font-ethiopic transcript-text" lang="am">{latestNote.transcript}</p>
+                  </details>
+                )}
+                {latestNote.revisions?.length ? (
+                  <RevisionCards cards={latestNote.revisions} />
+                ) : (
+                  <button className="revision-button" onClick={() => generateRevision(latestNote)} disabled={revisionLoading}>
+                    {revisionLoading ? "Generating revisions…" : "Generate AI revisions"}
+                  </button>
+                )}
+                {revisionError && <p className="inline-message error-message" role="alert">{revisionError}</p>}
+              </section>
+            )}
+
+            <section className="demo-feature">
+              <span className="demo-feature-icon"><Icon name="spark" size={20} /></span>
+              <div className="demo-feature-copy">
+                <h2>Just exploring?</h2>
+                <p>Preview the app with a ready-made Amharic cybersecurity note.</p>
+              </div>
+              <button className="demo-feature-button" onClick={addDemoNote}>
+                Add sample note <Icon name="arrow" size={16} />
+              </button>
+            </section>
+          </>
+        ) : (
+          <section className="history-page" id="history">
+            <div className="history-page-heading">
+              <p className="eyebrow"><span className="eyebrow-line" /> YOUR RECORDINGS</p>
+              <h1>History<span className="note-count">{notes.length}</span></h1>
+              <p>Your previous recordings, plus a few examples to explore.</p>
+            </div>
+
+            <div className="history-toolbar">
+              <label className="history-search">
+                <Icon name="search" size={18} />
+                <span className="sr-only">Search note history</span>
+                <input
+                  value={historySearch}
+                  onChange={(event) => setHistorySearch(event.target.value)}
+                  placeholder="Search your notes"
+                />
+              </label>
+              <span className="history-device"><Icon name="spark" size={15} /> Saved on this device</span>
+            </div>
+
+            {historyError && <p className="history-warning" role="status">{historyError}</p>}
+            <div className="notes-layout">
+              <div className="notes-list" aria-label="Notes, newest first">
+                {visibleNotes.map((note, index) => (
+                  <NoteCard
+                    key={note.id}
+                    note={note}
+                    index={index}
+                    selected={note.id === selectedNote?.id}
+                    onSelect={() => setSelectedId(note.id)}
+                  />
+                ))}
+                {visibleNotes.length === 0 && (
+                  <div className="empty-notes">
+                    <span className="empty-icon"><Icon name={notes.length === 0 ? "wave" : "search"} size={24} /></span>
+                    <h3>{notes.length === 0 ? "Your history is waiting." : "No notes found."}</h3>
+                    <p>{notes.length === 0 ? "Record a note or add a sample to see it here." : "Try another search or clear the search field."}</p>
+                    {notes.length === 0 && <button className="empty-action" onClick={addDemoNote}>Add sample note</button>}
+                  </div>
+                )}
+              </div>
+              {selectedNote && (
+                <article className="note-detail" key={selectedNote.id}>
+                  <div className="detail-art-wrap"><NoteArtwork variant={selectedNote.artwork} className="detail-art" /></div>
+                  <div className="detail-content">
+                    <div className="detail-meta">{selectedNote.date || "Just now"}</div>
+                    <h3 className="font-ethiopic" lang="am">{selectedNote.title || "Untitled lecture"}</h3>
+                    <div className="detail-rule" />
+                    {selectedNote.summary ? (
+                      <ResultCard heading="Note summary" text={selectedNote.summary} />
+                    ) : (
+                      <p className="detail-placeholder">Your transcript and summary will appear here when the recording is ready.</p>
+                    )}
+                    {selectedNote.transcript && (
+                      <details className="transcript-details">
+                        <summary>Read full transcript</summary>
+                        <p className="font-ethiopic transcript-text" lang="am">{selectedNote.transcript}</p>
+                      </details>
+                    )}
+                    {selectedNote.revisions?.length ? (
+                      <RevisionCards cards={selectedNote.revisions} />
+                    ) : (
+                      selectedNote.summary && (
+                        <button className="revision-button" onClick={() => generateRevision(selectedNote)} disabled={revisionLoading}>
+                          {revisionLoading ? "Generating revisions…" : "Generate AI revisions"}
+                        </button>
+                      )
+                    )}
+                    {revisionError && <p className="inline-message error-message" role="alert">{revisionError}</p>}
+                  </div>
+                </article>
+              )}
+            </div>
+          </section>
+        )}
         <footer className="page-footer"><span>sema<span className="footer-period">.</span></span><span>Listen to your ideas.</span></footer>
       </main>
     </div>

@@ -141,3 +141,60 @@ export async function summarize(transcript) {
   }
   return json.response_text.trim();
 }
+
+/**
+ * Create Amharic revision cards from a transcript or summary.
+ * @returns {Promise<Array<{question: string, answer: string}>>}
+ */
+export async function generateRevisions(text) {
+  const key = apiKey();
+  const source = text.slice(0, MAX_SUMMARY_INPUT_CHARS);
+  const prompt =
+    "ከዚህ በታች ካለው የትምህርት ጽሑፍ 6 እና 10 መካከል የተወሰኑ የክለሳ ካርዶች አዘጋጅ። " +
+    "በአማርኛ ጥያቄና ግልጽ መልስ ስጥ። " +
+    "እንዲህ ባለ JSON ብቻ መልስ: {\"cards\":[{\"question\":\"...\",\"answer\":\"...\"}]}\n\n" +
+    source;
+
+  const res = await call(`${BASE_URL}/api/v1/chat_generate`, {
+    method: "POST",
+    headers: { "x-api-key": key, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      prompt,
+      target_language: "am",
+      generation_config: { temperature: 0.3, maxOutputTokens: 1200 },
+    }),
+  });
+
+  if (!res.ok) throw new AddisError(await readError(res), { status: res.status });
+
+  const json = await res.json();
+  if (typeof json?.response_text !== "string") {
+    throw new AddisError("Unexpected chat response shape (no response_text)", { status: 502 });
+  }
+
+  const raw = json.response_text.trim();
+  const start = raw.indexOf("{");
+  const end = raw.lastIndexOf("}");
+  if (start < 0 || end < start) {
+    throw new AddisError("Revision AI returned invalid JSON.", { status: 502 });
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(raw.slice(start, end + 1));
+  } catch {
+    throw new AddisError("Revision AI returned invalid JSON.", { status: 502 });
+  }
+
+  const cards = Array.isArray(parsed?.cards)
+    ? parsed.cards
+        .filter((card) => card && typeof card.question === "string" && typeof card.answer === "string")
+        .map((card) => ({ question: card.question.trim(), answer: card.answer.trim() }))
+        .filter((card) => card.question && card.answer)
+    : [];
+
+  if (cards.length === 0) {
+    throw new AddisError("Revision AI did not return usable cards.", { status: 502 });
+  }
+  return cards;
+}

@@ -1,14 +1,13 @@
 import { Router } from "express";
 import multer from "multer";
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { lectures } from "../db/schema.js";
-import { summarize } from "../services/addis.js";
-import { transcribeSaar } from "../services/saar-asr.js";
+import { generateRevisions, summarize } from "../services/gemini.js";
+import { transcribe } from "../services/stt.js";
 
 const router = Router();
 
-// Segments are small (~2 min each), so keep them in memory. Nothing hits disk.
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 25 * 1024 * 1024, files: 100 },
@@ -28,7 +27,7 @@ function extFor(mimetype = "") {
 const fail = (res, status, code, message, extra = {}) =>
   res.status(status).json({ error: { code, message }, ...extra });
 
-// POST /api/lectures  (multipart: title, audio[] in recording order)
+// POST /api/lectures (multipart: title, audio[] in recording order)
 router.post("/", upload.array("audio", 100), async (req, res) => {
   const files = req.files ?? [];
   if (files.length === 0) {
@@ -41,11 +40,10 @@ router.post("/", upload.array("audio", 100), async (req, res) => {
     db.update(lectures).set({ ...patch, status: "failed" }).where(eq(lectures.id, lecture.id)).returning();
 
   try {
-    // Sequential on purpose: keeps order and stays under Addis concurrency limits.
     const parts = [];
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
-      const text = await transcribeSaar(f.buffer, {
+      const text = await transcribe(f.buffer, {
         filename: `segment-${String(i + 1).padStart(3, "0")}.${extFor(f.mimetype)}`,
         mimetype: f.mimetype,
       });
@@ -58,7 +56,6 @@ router.post("/", upload.array("audio", 100), async (req, res) => {
       return fail(res, 422, "EMPTY_TRANSCRIPT", "No speech was recognized in the recording.", { lecture: failed });
     }
 
-    // Save the transcript first so it is not lost if summarizing fails.
     await db.update(lectures).set({ transcript }).where(eq(lectures.id, lecture.id));
 
     let summary;
@@ -66,8 +63,8 @@ router.post("/", upload.array("audio", 100), async (req, res) => {
       summary = await summarize(transcript);
     } catch (err) {
       console.error("Summary failed:", err.message);
-      const [failed] = await markFailed(); // row keeps the transcript
-      return fail(res, 502, "SUMMARY_FAILED", err.message, { lecture: failed });
+      const [failed] = await markFailed();
+      return fail(res, err.status || 502, err.code || "SUMMARY_FAILED", err.message, { lecture: failed });
     }
 
     const [done] = await db
@@ -77,9 +74,41 @@ router.post("/", upload.array("audio", 100), async (req, res) => {
       .returning();
     return res.status(201).json(done);
   } catch (err) {
-    console.error("Processing failed:", err.message); // message only, never headers/keys
+    console.error("Processing failed:", err.message);
     const [failed] = await markFailed();
-    return fail(res, 502, err.code || "PROCESSING_FAILED", err.message, { lecture: failed });
+    return fail(res, err.status || 502, err.code || "PROCESSING_FAILED", err.message, { lecture: failed });
+  }
+});
+
+// GET /api/lectures
+router.get("/", async (_req, res) => {
+  const rows = await db.select().from(lectures).orderBy(desc(lectures.createdAt));
+  res.json(rows);
+});
+
+// POST /api/lectures/:id/revision
+router.post("/:id/revision", async (req, res) => {
+  if (!UUID_RE.test(req.params.id)) {
+    return fail(res, 400, "BAD_ID", "Invalid lecture id.");
+  }
+
+  const [lecture] = await db.select().from(lectures).where(eq(lectures.id, req.params.id));
+  if (!lecture) return fail(res, 404, "NOT_FOUND", "Lecture not found.");
+  if (!lecture.summary && !lecture.transcript) {
+    return fail(res, 422, "NO_SOURCE_TEXT", "This lecture has no text for revision.");
+  }
+
+  try {
+    const cards = await generateRevisions(lecture.summary || lecture.transcript);
+    const [updated] = await db
+      .update(lectures)
+      .set({ revisions: JSON.stringify(cards) })
+      .where(eq(lectures.id, lecture.id))
+      .returning();
+    return res.json(updated);
+  } catch (err) {
+    console.error("Revision generation failed:", err.message);
+    return fail(res, err.status || 502, err.code || "REVISION_FAILED", err.message);
   }
 });
 

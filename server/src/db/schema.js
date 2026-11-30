@@ -5,6 +5,7 @@ export const lectures = pgTable("lectures", {
   title: text("title").notNull().default("Untitled lecture"),
   transcript: text("transcript"),
   summary: text("summary"),
+  revisions: text("revisions"),
   // processing | done | failed
   status: text("status", { enum: ["processing", "done", "failed"] })
     .notNull()

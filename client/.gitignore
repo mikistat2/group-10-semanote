@@ -1,0 +1,14 @@
+# Dependencies
+node_modules/
+
+# Vite build output and cache
+dist/
+.vite/
+
+# Local environment files
+.env
+.env.*
+!.env.example
+
+# Local-only overrides
+*.local

@@ -1,9 +1,9 @@
 // Usage: npm run test:transcribe -- path/to/lecture.m4a
-// Transcribes a local audio file with Addis Scribe (Amharic) and prints the text.
+// Transcribes a local audio file with the STT_PROVIDER from server/.env.
 // Does not touch the database.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { transcribe } from "../src/services/addis.js";
+import { transcribe } from "../src/services/stt.js";
 
 const MIME = {
   ".webm": "audio/webm",
@@ -24,7 +24,7 @@ if (!file) {
 const buffer = await readFile(file);
 const mb = buffer.length / (1024 * 1024);
 console.error(`Sending ${path.basename(file)} (${mb.toFixed(1)} MB)...`);
-if (mb > 25) console.error("Note: the prototype's upload limit is 25 MB per segment; Addis itself currently allows 95 MB / 1 hour.");
+if (mb > 25) console.error("Note: the prototype's upload limit is 25 MB per segment.");
 
 const started = Date.now();
 try {
